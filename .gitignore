@@ -1,0 +1,10 @@
+# Build output
+/target/
+
+# Intermediate render files for the ads
+/ads/render/
+# Video iklan di-host eksternal (Google Drive), jangan di-commit ke repo
+/ads/*.mp4
+__pycache__/
+*.pyc
+*.pdb

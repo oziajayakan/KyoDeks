@@ -2,7 +2,7 @@
 
 # 🌌 KYODEKS — LIVE WALLPAPER UNTUK WINDOWS
 
-### *Hidupkan desktopmu dengan wallpaper video lokal — mulus, ringan, dan tanpa iklan.*
+### *Hidupkan desktopmu dengan wallpaper video lokal — mulus, ringan, dan bebas iklan di dalam aplikasi.*
 
 [![Platform](https://img.shields.io/badge/OS-Windows%2010%20%2F%2011-0078D6?style=for-the-badge&logo=windows&logoColor=white)](#-cara-pasang--pake)
 [![Mode](https://img.shields.io/badge/Mode-100%25%20Offline%20%7C%20Tanpa%20Iklan-4A6CF7?style=for-the-badge)](#-fitur-utama)
@@ -12,25 +12,25 @@
 
 <br/>
 
-**[📥 Download Kyodeks.exe](https://github.com/oziajayakan/KyoDeks/raw/main/Kyodeks.exe)** • **[🎬 Tonton Iklan](https://drive.google.com/file/d/1Tb-vXCyeHgzJo0gIrZRGT9JQGyvUcqib/view?usp=sharing)** • **[☕ Saweria](https://saweria.co/kyokundesu)**
+**[📥 Download Kyodeks.exe](https://github.com/oziajayakan/KyoDeks/raw/main/Kyodeks.exe)** • **[🎬 Tonton Demo](https://drive.google.com/file/d/1Tb-vXCyeHgzJo0gIrZRGT9JQGyvUcqib/view?usp=sharing)** • **[☕ Saweria](https://saweria.co/kyokundesu)**
 
 </div>
 
+**[Demo](#-demo)** · **[Fitur](#-fitur-utama)** · **[Cara Pakai](#-cara-pasang--pake)** · **[Uninstall](#-uninstall)** · **[Build](#-build-sendiri-opsional)**
+
 ---
 
-## 🎬 Iklan & Demo
-
-## 🎬 Iklan & Demo
+## 🎬 Demo
 
 <div align="center">
 
-[![Preview iklan Kyodeks — 30 detik](ads/preview.gif)](https://drive.google.com/file/d/1Tb-vXCyeHgzJo0gIrZRGT9JQGyvUcqib/view?usp=sharing)
+[![Preview Kyodeks — 30 detik](ads/preview.gif)](https://drive.google.com/file/d/1Tb-vXCyeHgzJo0gIrZRGT9JQGyvUcqib/view?usp=sharing)
 
 **[▶️ Tonton versi lengkap dengan suara (Google Drive)](https://drive.google.com/file/d/1Tb-vXCyeHgzJo0gIrZRGT9JQGyvUcqib/view?usp=sharing)**
 
 </div>
 
-Preview di atas langsung jalan otomatis di README (GIF 30 detik, 800×450, tanpa suara) — klik buat nonton video full **1080p dengan audio** di Google Drive. Iklan ini dibuat pakai footage wallpaper asli dan mockup UI Kyodeks.
+GIF di atas tanpa suara. Klik untuk menonton video promo versi **1080p dengan audio**, yang dibuat dari footage wallpaper asli dan mockup UI Kyodeks.
 
 ---
 
@@ -49,7 +49,7 @@ Preview di atas langsung jalan otomatis di README (GIF 30 detik, 800×450, tanpa
 
 - **🎞️ Wallpaper Video Lokal**
   - Pakai file video milikmu sendiri: **MP4, M4V, MOV, atau WMV**.
-  - Tambah satu per satu lewat tab **Tambah**, atau tunjuk satu folder di **Library** — subfoldernya ikut discan otomatis.
+  - Tambah satu per satu lewat tab **Add** (bisa juga seret file ke jendela aplikasi), atau tunjuk satu folder di **Library** — subfoldernya ikut discan otomatis.
 - **🔁 Looping Mulus**
   - Video diputar terus-menerus dengan satu pemutar Media Foundation.
   - Mendekati akhir video, posisi dilompatkan ke awal saat masih berjalan, lalu ada fallback yang otomatis mencoba lagi kalau pemutar sempat berhenti.
@@ -84,6 +84,7 @@ Preview di atas langsung jalan otomatis di README (GIF 30 detik, 800×450, tanpa
 | **Sumber** | File tunggal atau folder | Folder discan sampai 3 level subfolder |
 | **Thumbnail** | Otomatis | Dibuat di background, jadi UI nggak nge-hang |
 | **Suara** | On / Off | Default: tanpa suara |
+| **Monitor** | Layar utama | Wallpaper hanya tampil di monitor utama |
 
 > Video dengan codec yang nggak didukung Media Foundation Windows mungkin nggak bisa diputar. Kalau ragu, paling aman pakai **MP4 (H.264 + AAC)**.
 
@@ -109,9 +110,10 @@ Preview di atas langsung jalan otomatis di README (GIF 30 detik, 800×450, tanpa
 - Kalau Windows SmartScreen muncul, pilih **More info → Run anyway** (aplikasi ini nggak ditandatangani secara digital).
 
 ### 2. Tambah Wallpaper
-- Buka tab **Tambah** → pilih file video, atau
+- Buka tab **Add** → seret video ke jendela, atau klik untuk memilih file.
 - Buka tab **Library** → pilih folder yang isinya video wallpaper.
 - Klik salah satu video di grid → wallpaper langsung aktif dan tersimpan otomatis.
+- Tombol **Hentikan** di bar bawah mematikan wallpaper. Tombol **Hapus** (muncul saat kursor di atas video) membuang video yang ditambahkan manual dari daftar, tanpa menghapus filenya.
 
 ### 3. Atur Sesuai Selera
 - Buka tab **Pengaturan** buat ngatur jeda baterai, jeda layar penuh, mute, autostart, dan tema.
@@ -121,6 +123,17 @@ Preview di atas langsung jalan otomatis di README (GIF 30 detik, 800×450, tanpa
 - Klik tombol tutup jendela → Kyodeks pindah ke **system tray**, wallpaper tetap jalan.
 - Klik ikon tray buat buka jendela lagi.
 - Klik kanan ikon tray → **Keluar** buat menghentikan Kyodeks sepenuhnya.
+
+---
+
+## 🧹 Uninstall
+
+1. Matikan **Jalankan saat Windows mulai** di tab **Pengaturan**.
+2. Klik kanan ikon tray → **Keluar**.
+3. Hapus `Kyodeks.exe`.
+4. Opsional: hapus folder `%APPDATA%\Kyodeks` (berisi pengaturan dan daftar video).
+
+> Kalau `Kyodeks.exe` dipindahkan, matikan lalu nyalakan lagi opsi autostart supaya Windows memakai lokasi yang baru.
 
 ---
 

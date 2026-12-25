@@ -24,13 +24,13 @@
 
 <div align="center">
 
-[![Tonton iklan Kyodeks — 30 detik](ads/kyodeks-iklan-16x9-poster.jpg)](https://drive.google.com/file/d/1Tb-vXCyeHgzJo0gIrZRGT9JQGyvUcqib/view?usp=sharing)
+[![Preview iklan Kyodeks — 30 detik](ads/preview.gif)](https://drive.google.com/file/d/1Tb-vXCyeHgzJo0gIrZRGT9JQGyvUcqib/view?usp=sharing)
 
-**[▶️ Putar iklan Kyodeks (30 detik • 1920×1080)](https://drive.google.com/file/d/1Tb-vXCyeHgzJo0gIrZRGT9JQGyvUcqib/view?usp=sharing)**
+**[▶️ Tonton versi lengkap dengan suara (Google Drive)](https://drive.google.com/file/d/1Tb-vXCyeHgzJo0gIrZRGT9JQGyvUcqib/view?usp=sharing)**
 
 </div>
 
-Iklan di atas dibuat pakai footage wallpaper asli dan mockup UI Kyodeks. Videonya di-host di Google Drive, jadi file video nggak ikut masuk ke repo.
+Preview di atas langsung jalan otomatis di README (GIF 30 detik, 800×450, tanpa suara) — klik buat nonton video full **1080p dengan audio** di Google Drive. Iklan ini dibuat pakai footage wallpaper asli dan mockup UI Kyodeks.
 
 ---
 

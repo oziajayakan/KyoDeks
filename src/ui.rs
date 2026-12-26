@@ -129,7 +129,7 @@ impl App {
         }
         if let Some(p) = remove {
             self.videos.retain(|v| *v != p);
-            if self.active.as_ref() == Some(&p) { self.active = None; let _ = self.tx.send(Cmd::Stop); }
+            if self.active.as_ref() == Some(&p) { self.active = None; }
             self.persist();
         } else if let Some(p) = play { self.play(p); }
     }
@@ -193,7 +193,7 @@ impl App {
                 self.art(ui, &a, r);
                 ui.label(name(&a));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Hentikan").clicked() { self.active = None; let _ = self.tx.send(Cmd::Stop); self.persist(); }
+                    if ui.button("Hentikan").clicked() { self.active = None; self.persist(); }
                     ui.colored_label(Color32::LIGHT_RED, &self.note);
                 });
             } else {
@@ -256,7 +256,7 @@ impl App {
                     }
                 });
                 ui.label(RichText::new("Menutup jendela menyembunyikan Kyodeks ke tray. Keluar lewat klik kanan ikon tray.").color(muted));
-                if changed { self.apply_settings(); self.persist(); }
+                if changed { self.persist(); }
             }
         }); });
     }

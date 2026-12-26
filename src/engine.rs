@@ -1,16 +1,14 @@
 use tray_icon::{menu::{Menu, MenuEvent, MenuItem}, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use std::{collections::VecDeque, io::{BufRead, BufReader, Write}, net::{SocketAddr, TcpListener, TcpStream}, path::{Path, PathBuf}, process::Command, sync::mpsc::{channel, Receiver, Sender, TryRecvError}, thread, time::{Duration, Instant}};
+use std::{path::{Path, PathBuf}, process::Command, sync::mpsc::{channel, Receiver, Sender, TryRecvError}, thread, time::{Duration, Instant}};
 use windows::core::{w, HSTRING, PCWSTR, PROPVARIANT};
 use windows::Win32::{Foundation::*, Graphics::Gdi::*, Media::MediaFoundation::*, System::{Com::*, Power::*, Threading::*}, UI::WindowsAndMessaging::*};
 
-/// Port IPC lokal antara jendela pengaturan (GUI) dan proses latar `--engine`.
-const IPC_PORT: u16 = 48627;
-
-pub enum Cmd { Play(String), Stop, Settings { battery_pause: bool, cover_pause: bool, mute: bool } }
+/// Named event yang dibangunkan GUI setelah menulis ulang `config.txt`.
+const CONFIG_EVENT: PCWSTR = w!("KyodeksConfigChanged");
 
 enum Msg {
-    Cmd(Cmd),
     TogglePause,
+    Reload,
     Shutdown(Sender<()>),
 }
 
@@ -239,30 +237,32 @@ impl Playback {
         if parent.is_some() { self.attach(); }
     }
 
+    /// Baca ulang config.txt (dipicu named event dari GUI) lalu terapkan.
+    unsafe fn reload(&mut self) {
+        let cfg = load_config();
+        self.battery_pause = cfg.battery_pause;
+        self.cover_pause = cfg.cover_pause;
+        if cfg.mute != self.mute {
+            self.mute = cfg.mute;
+            if let Some(l) = &self.looper { let _ = l.player.SetMute(cfg.mute); }
+        }
+        if cfg.active != self.path {
+            self.path = cfg.active.filter(|p| Path::new(p).exists());
+            self.detach();
+            if self.path.is_some() { self.attach(); }
+        } else if self.path.is_some() {
+            self.check_host();
+        }
+    }
+
     unsafe fn handle(&mut self, msg: Msg) -> bool {
         match msg {
             Msg::TogglePause => self.manual_pause = !self.manual_pause,
+            Msg::Reload => self.reload(),
             Msg::Shutdown(ack) => {
                 self.detach();
                 let _ = ack.send(());
                 return false;
-            }
-            Msg::Cmd(Cmd::Play(path)) => {
-                self.path = Some(path);
-                self.detach();
-                self.attach();
-            }
-            Msg::Cmd(Cmd::Stop) => {
-                self.path = None;
-                self.detach();
-            }
-            Msg::Cmd(Cmd::Settings { battery_pause, cover_pause, mute }) => {
-                self.battery_pause = battery_pause;
-                self.cover_pause = cover_pause;
-                if mute != self.mute {
-                    self.mute = mute;
-                    if let Some(l) = &self.looper { let _ = l.player.SetMute(mute); }
-                }
             }
         }
         true
@@ -273,8 +273,15 @@ fn config_path() -> PathBuf {
     PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("Kyodeks").join("config.txt")
 }
 
+struct Config {
+    battery_pause: bool,
+    cover_pause: bool,
+    mute: bool,
+    active: Option<String>,
+}
+
 /// Baca setelan yang sama seperti GUI: jeda baterai, jeda layar penuh, mute, video aktif.
-fn load_config() -> (bool, bool, bool, Option<String>) {
+fn load_config() -> Config {
     let (mut battery, mut cover, mut mute, mut active) = (true, true, true, None);
     for line in std::fs::read_to_string(config_path()).unwrap_or_default().lines() {
         match line.split_once('=') {
@@ -285,77 +292,29 @@ fn load_config() -> (bool, bool, bool, Option<String>) {
             _ => {}
         }
     }
-    (battery, cover, mute, active)
+    Config { battery_pause: battery, cover_pause: cover, mute, active }
 }
 
-fn encode(cmd: &Cmd) -> String {
-    match cmd {
-        Cmd::Play(p) => format!("play\t{p}\n"),
-        Cmd::Stop => "stop\n".into(),
-        Cmd::Settings { battery_pause, cover_pause, mute } =>
-            format!("settings\t{}\t{}\t{}\n", u8::from(*battery_pause), u8::from(*cover_pause), u8::from(*mute)),
-    }
-}
-
-fn parse_cmd(line: &str) -> Option<Msg> {
-    let line = line.trim_end_matches(['\r', '\n']);
-    let mut parts = line.splitn(2, '\t');
-    match parts.next()? {
-        "play" => parts.next().filter(|p| !p.is_empty()).map(|p| Msg::Cmd(Cmd::Play(p.to_string()))),
-        "stop" => Some(Msg::Cmd(Cmd::Stop)),
-        "settings" => {
-            let vals: Vec<&str> = parts.next()?.split('\t').collect();
-            if vals.len() < 3 { return None; }
-            Some(Msg::Cmd(Cmd::Settings { battery_pause: vals[0] == "1", cover_pause: vals[1] == "1", mute: vals[2] == "1" }))
-        }
-        "toggle_pause" => Some(Msg::TogglePause),
-        _ => None,
-    }
-}
-
-fn spawn_ipc(tx: Sender<Msg>) {
-    thread::spawn(move || {
-        let addr = SocketAddr::from(([127, 0, 0, 1], IPC_PORT));
-        let Ok(listener) = TcpListener::bind(addr) else { return };
-        for stream in listener.incoming().flatten() {
-            let stream = stream;
-            let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
-            let mut line = String::new();
-            if BufReader::new(stream).read_line(&mut line).is_ok() {
-                if let Some(msg) = parse_cmd(&line) { let _ = tx.send(msg); }
+/// Bangunkan proses latar setelah GUI menulis ulang `config.txt`.
+/// Dicoba ulang di thread terpisah supaya UI tidak menunggu engine yang baru start.
+pub fn notify_engine() {
+    thread::spawn(|| unsafe {
+        for _ in 0..40 {
+            if let Ok(ev) = OpenEventW(EVENT_MODIFY_STATE, false, CONFIG_EVENT) {
+                let _ = SetEvent(ev);
+                let _ = CloseHandle(ev);
+                return;
             }
+            thread::sleep(Duration::from_millis(50));
         }
     });
 }
 
-/// Klien IPC untuk GUI. Perintah dikirim dari thread terpisah dan dicoba ulang
-/// supaya UI tidak pernah menunggu proses latar yang baru saja dijalankan.
-pub fn client() -> Sender<Cmd> {
-    let (tx, rx) = channel::<Cmd>();
-    thread::spawn(move || {
-        let addr = SocketAddr::from(([127, 0, 0, 1], IPC_PORT));
-        let mut pending: VecDeque<String> = VecDeque::new();
-        loop {
-            if pending.is_empty() {
-                match rx.recv() {
-                    Ok(c) => pending.push_back(encode(&c)),
-                    Err(_) => break,
-                }
-            }
-            while let Ok(c) = rx.try_recv() { pending.push_back(encode(&c)); }
-            while let Some(cmd) = pending.front() {
-                match TcpStream::connect_timeout(&addr, Duration::from_millis(150)) {
-                    Ok(mut s) => {
-                        let _ = s.set_write_timeout(Some(Duration::from_millis(500)));
-                        if s.write_all(cmd.as_bytes()).is_ok() { pending.pop_front(); } else { break; }
-                    }
-                    Err(_) => break,
-                }
-            }
-            if !pending.is_empty() { thread::sleep(Duration::from_millis(100)); }
-        }
-    });
-    tx
+unsafe fn watch_config(event: HANDLE, tx: Sender<Msg>) {
+    loop {
+        if WaitForSingleObject(event, INFINITE).0 != 0 { break; }
+        if tx.send(Msg::Reload).is_err() { break; }
+    }
 }
 
 /// Jalankan proses latar kalau belum ada.
@@ -426,9 +385,9 @@ fn tray_loop(tx: Sender<Msg>) {
 fn video_loop(rx: Receiver<Msg>) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let (battery_pause, cover_pause, mute, active) = load_config();
-        let mut playback = Playback { looper: None, host: None, path: None, mute, battery_pause, cover_pause, manual_pause: false };
-        if let Some(p) = active {
+        let cfg = load_config();
+        let mut playback = Playback { looper: None, host: None, path: None, mute: cfg.mute, battery_pause: cfg.battery_pause, cover_pause: cfg.cover_pause, manual_pause: false };
+        if let Some(p) = cfg.active {
             if Path::new(&p).exists() {
                 playback.path = Some(p);
                 playback.attach();
@@ -484,8 +443,11 @@ pub fn run_engine() {
     unsafe {
         let Ok(_guard) = CreateMutexW(None, false, w!("KyodeksEngine")) else { return };
         if GetLastError() == ERROR_ALREADY_EXISTS { return; }
+        let Ok(event) = CreateEventW(None, false, false, CONFIG_EVENT) else { return };
         let (tx, rx) = channel::<Msg>();
-        spawn_ipc(tx.clone());
+        let watch_tx = tx.clone();
+        let raw = event.0 as isize;
+        thread::spawn(move || watch_config(HANDLE(raw as *mut _), watch_tx));
         thread::spawn(move || tray_loop(tx));
         video_loop(rx);
     }

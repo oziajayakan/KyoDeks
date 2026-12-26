@@ -3,7 +3,6 @@ mod engine;
 mod ui;
 mod thumb;
 use eframe::egui;
-use engine::Cmd;
 use std::{path::{Path, PathBuf}, process::Command, sync::mpsc::{channel, Receiver, Sender}, os::windows::process::CommandExt};
 
 #[derive(PartialEq, Clone, Copy)] enum Page { Home, Library, Add, Settings }
@@ -19,7 +18,6 @@ struct App {
     autostart: bool,
     search: String,
     note: String,
-    tx: Sender<Cmd>,
     logo: egui::TextureHandle,
     thumbs: ui::Thumbs,
     light: bool,
@@ -49,9 +47,8 @@ impl App {
         let ctx = cc.egui_ctx.clone();
         ui::fonts(&ctx);
         let logo = ctx.load_texture("logo", egui::ColorImage::from_rgba_unmultiplied([128, 128], LOGO), Default::default());
-        let tx = engine::client();
         let (scan_tx, scan_rx) = channel();
-        let mut a = App { page: Page::Home, videos: vec![], active: None, battery: true, cover: true, mute: true, autostart: false, search: String::new(), note: String::new(), tx, logo, thumbs: ui::Thumbs::new(), light: false, folder: None, found: vec![], ctx: ctx.clone(), scan_tx, scan_rx, scan_id: 0, scanning: false };
+        let mut a = App { page: Page::Home, videos: vec![], active: None, battery: true, cover: true, mute: true, autostart: false, search: String::new(), note: String::new(), logo, thumbs: ui::Thumbs::new(), light: false, folder: None, found: vec![], ctx: ctx.clone(), scan_tx, scan_rx, scan_id: 0, scanning: false };
         for line in std::fs::read_to_string(config()).unwrap_or_default().lines() {
             match line.split_once('=') {
                 Some(("video", p)) => a.videos.push(p.into()),
@@ -67,8 +64,6 @@ impl App {
         }
         ui::theme(&ctx, a.light);
         a.scan();
-        a.apply_settings();
-        if let Some(p) = a.active.clone() { a.play(p); }
         a
     }
     fn persist(&self) {
@@ -77,12 +72,16 @@ impl App {
         if let Some(f) = &self.folder { s += &format!("folder={f}\n"); }
         for v in &self.videos { s += &format!("video={v}\n"); }
         if let Some(a) = &self.active { s += &format!("active={a}\n"); }
-        let _ = std::fs::write(config(), s);
+        // Tulis atomik lalu bangunkan proses latar lewat named event.
+        let path = config();
+        let tmp = path.with_extension("tmp");
+        let _ = std::fs::write(&tmp, s.as_bytes());
+        let _ = std::fs::rename(&tmp, &path);
+        engine::notify_engine();
     }
-    fn apply_settings(&self) { let _ = self.tx.send(Cmd::Settings { battery_pause: self.battery, cover_pause: self.cover, mute: self.mute }); }
     fn play(&mut self, p: String) {
         if !Path::new(&p).exists() { self.note = "File video tidak ditemukan".into(); return; }
-        let _ = self.tx.send(Cmd::Play(p.clone())); self.active = Some(p); self.note.clear(); self.persist();
+        self.active = Some(p); self.note.clear(); self.persist();
     }
     fn add(&mut self, p: PathBuf) {
         let ok = p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["mp4", "wmv", "mov", "m4v"].contains(&e.to_lowercase().as_str()));

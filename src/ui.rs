@@ -34,13 +34,17 @@ impl Thumbs {
     }
 }
 
-pub fn hide(h: isize) { unsafe { let _ = ShowWindow(HWND(h as *mut _), SW_HIDE); } }
-pub fn already_running() -> bool {
+/// Pegangan mutex proses GUI; `None` jika GUI sudah berjalan (jendelanya ditampilkan).
+pub fn single_instance() -> Option<HANDLE> {
     unsafe {
-        let _m = CreateMutexW(None, false, w!("KyodeksSingle"));
-        if GetLastError() != ERROR_ALREADY_EXISTS { return false; }
-        if let Ok(h) = FindWindowW(None, w!("Kyodeks")) { let _ = ShowWindow(h, SW_SHOW); let _ = SetForegroundWindow(h); }
-        true
+        let m = CreateMutexW(None, false, w!("KyodeksSingle")).ok()?;
+        if GetLastError() != ERROR_ALREADY_EXISTS { return Some(m); }
+        if let Ok(h) = FindWindowW(None, w!("Kyodeks")) {
+            let _ = ShowWindow(h, SW_SHOW);
+            let _ = ShowWindow(h, SW_RESTORE);
+            let _ = SetForegroundWindow(h);
+        }
+        None
     }
 }
 
@@ -93,7 +97,7 @@ impl App {
         let extra = self.videos.iter().filter(|v| !self.found.contains(v));
         let list: Vec<String> = self.found.iter().chain(extra).filter(|v| name(v).to_lowercase().contains(&q)).cloned().collect();
         if list.is_empty() {
-            ui.label(RichText::new(if self.videos.is_empty() && self.found.is_empty() { "Belum ada wallpaper. Pilih folder di Library atau tambahkan video." } else { "Tidak ada yang cocok. Coba kata lain." }).color(pal(self.light).4));
+            ui.label(RichText::new(if self.scanning { "Memindai folder..." } else if self.videos.is_empty() && self.found.is_empty() { "Belum ada wallpaper. Pilih folder di Library atau tambahkan video." } else { "Tidak ada yang cocok. Coba kata lain." }).color(pal(self.light).4));
             if self.videos.is_empty() && ui.button("Tambah video").clicked() { self.page = Page::Add; }
             return;
         }
@@ -219,7 +223,7 @@ impl App {
                         if ui.button("Lepas folder").clicked() { self.folder = None; self.scan(); self.persist(); }
                     }
                 });
-                if let Some(f) = &self.folder { ui.label(RichText::new(format!("{f} ({} video)", self.found.len())).color(pal(self.light).4)); }
+                if let Some(f) = &self.folder { ui.label(RichText::new(if self.scanning { format!("{f} (memindai...)") } else { format!("{f} ({} video)", self.found.len()) }).color(pal(self.light).4)); }
                 ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("Cari wallpaper").desired_width(320.0).margin(vec2(12.0, 8.0)));
                 self.grid(ui);
             }

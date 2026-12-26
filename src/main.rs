@@ -4,12 +4,33 @@ mod ui;
 mod thumb;
 use eframe::egui;
 use engine::Cmd;
-use std::{path::{Path, PathBuf}, process::Command, sync::mpsc::{channel, Sender}, os::windows::process::CommandExt};
+use std::{path::{Path, PathBuf}, process::Command, sync::mpsc::{channel, Receiver, Sender}, os::windows::process::CommandExt};
 
 #[derive(PartialEq, Clone, Copy)] enum Page { Home, Library, Add, Settings }
 const LOGO: &[u8] = include_bytes!("../assets/logo.rgba");
 
-struct App { page: Page, videos: Vec<String>, active: Option<String>, battery: bool, cover: bool, mute: bool, autostart: bool, search: String, note: String, tx: Sender<Cmd>, logo: egui::TextureHandle, thumbs: ui::Thumbs, light: bool, hwnd: isize, frames: u32, folder: Option<String>, found: Vec<String> }
+struct App {
+    page: Page,
+    videos: Vec<String>,
+    active: Option<String>,
+    battery: bool,
+    cover: bool,
+    mute: bool,
+    autostart: bool,
+    search: String,
+    note: String,
+    tx: Sender<Cmd>,
+    logo: egui::TextureHandle,
+    thumbs: ui::Thumbs,
+    light: bool,
+    folder: Option<String>,
+    found: Vec<String>,
+    ctx: egui::Context,
+    scan_tx: Sender<(u64, Vec<String>)>,
+    scan_rx: Receiver<(u64, Vec<String>)>,
+    scan_id: u64,
+    scanning: bool,
+}
 
 fn config() -> PathBuf { let d = PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("Kyodeks"); let _ = std::fs::create_dir_all(&d); d.join("config.txt") }
 fn name(p: &str) -> String { Path::new(p).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() }
@@ -25,12 +46,12 @@ fn walk(dir: &Path, depth: u8, out: &mut Vec<String>) {
 
 impl App {
     fn new(cc: &eframe::CreationContext) -> Self {
-        ui::fonts(&cc.egui_ctx);
-        let logo = cc.egui_ctx.load_texture("logo", egui::ColorImage::from_rgba_unmultiplied([128, 128], LOGO), Default::default());
-        let (tx, rx) = channel();
-        let hwnd = match raw_window_handle::HasWindowHandle::window_handle(cc).map(|h| h.as_raw()) { Ok(raw_window_handle::RawWindowHandle::Win32(h)) => h.hwnd.get(), _ => 0 };
-        std::thread::spawn(move || engine::run(rx, hwnd));
-        let mut a = App { page: Page::Home, videos: vec![], active: None, battery: true, cover: true, mute: true, autostart: false, search: String::new(), note: String::new(), tx, logo, thumbs: ui::Thumbs::new(), light: false, hwnd, frames: 0, folder: None, found: vec![] };
+        let ctx = cc.egui_ctx.clone();
+        ui::fonts(&ctx);
+        let logo = ctx.load_texture("logo", egui::ColorImage::from_rgba_unmultiplied([128, 128], LOGO), Default::default());
+        let tx = engine::client();
+        let (scan_tx, scan_rx) = channel();
+        let mut a = App { page: Page::Home, videos: vec![], active: None, battery: true, cover: true, mute: true, autostart: false, search: String::new(), note: String::new(), tx, logo, thumbs: ui::Thumbs::new(), light: false, folder: None, found: vec![], ctx: ctx.clone(), scan_tx, scan_rx, scan_id: 0, scanning: false };
         for line in std::fs::read_to_string(config()).unwrap_or_default().lines() {
             match line.split_once('=') {
                 Some(("video", p)) => a.videos.push(p.into()),
@@ -44,7 +65,7 @@ impl App {
                 _ => {}
             }
         }
-        ui::theme(&cc.egui_ctx, a.light);
+        ui::theme(&ctx, a.light);
         a.scan();
         a.apply_settings();
         if let Some(p) = a.active.clone() { a.play(p); }
@@ -70,11 +91,27 @@ impl App {
         if !self.videos.contains(&s) { self.videos.push(s.clone()); }
         self.page = Page::Library; self.play(s);
     }
-    /// Baca semua video di folder pilihan, termasuk subfolder.
+    /// Baca semua video di folder pilihan, termasuk subfolder, di thread terpisah.
     fn scan(&mut self) {
+        self.scan_id += 1;
+        let id = self.scan_id;
         self.found.clear();
-        if let Some(f) = &self.folder { walk(Path::new(f), 3, &mut self.found); }
-        self.found.sort_by_key(|p| name(p).to_lowercase());
+        self.scanning = true;
+        let folder = self.folder.clone();
+        let tx = self.scan_tx.clone();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            if let Some(f) = folder { walk(Path::new(&f), 3, &mut out); }
+            out.sort_by_key(|p| name(p).to_lowercase());
+            let _ = tx.send((id, out));
+            ctx.request_repaint();
+        });
+    }
+    fn poll_scan(&mut self) {
+        while let Ok((id, out)) = self.scan_rx.try_recv() {
+            if id == self.scan_id { self.found = out; self.scanning = false; }
+        }
     }
     fn autostart(&self) {
         let mut c = Command::new("reg");
@@ -82,7 +119,8 @@ impl App {
         let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
         if self.autostart {
             let exe = std::env::current_exe().unwrap_or_default();
-            c.args(["add", key, "/v", "Kyodeks", "/d", &format!("\"{}\" --tray", exe.display()), "/f"]);
+            // Proses latar saja: tray + wallpaper jalan tanpa membuka jendela.
+            c.args(["add", key, "/v", "Kyodeks", "/d", &format!("\"{}\" --engine", exe.display()), "/f"]);
         } else { c.args(["delete", key, "/v", "Kyodeks", "/f"]); }
         let _ = c.status();
     }
@@ -90,16 +128,19 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        if ctx.input(|i| i.viewport().close_requested()) { ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose); ui::hide(self.hwnd); }
-        // Dimulai bersama Windows: langsung ke tray
-        if self.frames < 3 { self.frames += 1; if self.frames == 3 && std::env::args().any(|a| a == "--tray") { ui::hide(self.hwnd); } ctx.request_repaint(); }
+        self.poll_scan();
+        // Menutup jendela hanya menutup GUI; proses latar (--engine) tetap memutar wallpaper.
         self.draw(ctx);
     }
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) { let _ = self.tx.send(Cmd::Stop); std::thread::sleep(std::time::Duration::from_millis(800)); }
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {}
 }
 
 fn main() -> eframe::Result {
-    if ui::already_running() { return Ok(()); }
+    let args: Vec<String> = std::env::args().collect();
+    // --engine: proses latar (tray + wallpaper). --tray dipertahankan untuk entri autostart lama.
+    if args.iter().any(|a| a == "--engine" || a == "--tray") { engine::run_engine(); return Ok(()); }
+    let Some(_single) = ui::single_instance() else { return Ok(()); };
+    engine::ensure_running();
     let icon = egui::IconData { rgba: LOGO.to_vec(), width: 128, height: 128 };
     let o = eframe::NativeOptions { viewport: egui::ViewportBuilder::default().with_inner_size([1040.0, 680.0]).with_min_inner_size([760.0, 520.0]).with_icon(icon), ..Default::default() };
     eframe::run_native("Kyodeks", o, Box::new(|cc| Ok(Box::new(App::new(cc)))))

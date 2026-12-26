@@ -26,7 +26,7 @@ Fondo de pantalla en video para Windows, dibujado detrás de los iconos del escr
 | Miniaturas y búsqueda | Extrae fotogramas de vista previa en segundo plano y filtra la biblioteca por nombre. |
 | Bucle fluido | Un solo reproductor de Media Foundation vuelve al inicio justo antes de que termine el video. |
 | Pausa con batería | Se pausa con batería, en Ahorro de batería o cuando hay una app maximizada o en pantalla completa delante. |
-| Bandeja e inicio automático | Cerrar la ventana la oculta en la bandeja; inicio con Windows opcional. |
+| Motor en segundo plano y bandeja | Cerrar la ventana solo cierra la interfaz de ajustes. El motor en segundo plano sigue reproduciendo el fondo y permanece en la bandeja con **Buka** (abrir), **Jeda** (pausar/reanudar) y **Keluar** (salir). Inicio con Windows opcional. |
 | Silencio y temas | Reproducción sin sonido, temas oscuro y claro, interfaz en indonesio. |
 | Un solo exe portátil | Sin instalador, sin cuenta, sin acceso a la red; los ajustes se guardan en `%APPDATA%\Kyodeks`. |
 
@@ -35,7 +35,7 @@ Fondo de pantalla en video para Windows, dibujado detrás de los iconos del escr
 1. Descarga `Kyodeks.exe` desde [Releases](https://github.com/oziajayakan/KyoDeks/releases/latest) y ejecútalo. Si aparece SmartScreen, elige **More info → Run anyway** (la app no está firmada).
 2. Abre **Add** para arrastrar un video o elegir un archivo, o abre **Library** y elige una carpeta.
 3. Haz clic en un video de la cuadrícula para ponerlo como fondo. Usa **Hentikan** para detenerlo.
-4. Al cerrar la ventana, Kyodeks se oculta en la bandeja; haz clic derecho en el icono de la bandeja y elige **Keluar** para salir.
+4. Cerrar la ventana solo cierra la interfaz de ajustes; el motor en segundo plano mantiene el fondo y el icono de la bandeja. En el menú de la bandeja, **Buka** vuelve a abrir la ventana, **Jeda** pausa o reanuda el fondo (cambia a **Lanjutkan** mientras está en pausa) y **Keluar** cierra todo. Iniciar con Windows ejecuta directamente el motor en segundo plano, sin abrir la ventana.
 
 <details>
 <summary>Detalles técnicos y compilación</summary>
@@ -50,8 +50,9 @@ Fondo de pantalla en video para Windows, dibujado detrás de los iconos del escr
 - Interfaz: `eframe` / `egui` 0.29.
 - Video: Windows Media Foundation `IMFPMediaPlayer`; las miniaturas usan `IMFSourceReader`.
 - Bandeja: `tray-icon`. Diálogos de archivo: `rfd`.
+- Motor en segundo plano: `Kyodeks.exe --engine` controla la bandeja y el reproductor; la interfaz escribe `config.txt` y avisa al motor mediante el evento con nombre `KyodeksConfigChanged`.
 - Ajustes: `%APPDATA%\Kyodeks\config.txt`.
-- Instancia única: mutex con nombre; al abrir Kyodeks de nuevo se recupera la ventana.
+- Instancia única: mutex con nombre para la interfaz y para el motor; al abrir Kyodeks de nuevo se recupera la ventana.
 - Icono y manifiesto: `build.rs` los compila con `windres` (MinGW-w64) o `rc.exe` (Windows SDK); `KYODEKS_WINDRES` puede apuntar a un compilador concreto.
 
 ### Compilar desde el código

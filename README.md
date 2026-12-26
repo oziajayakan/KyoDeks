@@ -26,7 +26,7 @@ Video live wallpaper for Windows, drawn behind your desktop icons.
 | Thumbnails and search | Extracts preview frames in the background and filters the library by name. |
 | Smooth looping | One Media Foundation player jumps back to the start just before the video ends. |
 | Pause on battery | Pauses on battery power, in Battery Saver, or when a maximized or full-screen app is in front. |
-| Tray and autostart | Closing the window hides it to the tray; optional start with Windows. |
+| Background engine and tray | Closing the window closes only the settings UI. The background engine keeps playing and lives in the tray with **Buka** (open), **Jeda** (pause/resume) and **Keluar** (quit). Optional start with Windows. |
 | Mute and themes | Silent playback, dark and light themes, Indonesian interface. |
 | One portable exe | No installer, no account, no network access; settings are stored in `%APPDATA%\Kyodeks`. |
 
@@ -35,7 +35,7 @@ Video live wallpaper for Windows, drawn behind your desktop icons.
 1. Download `Kyodeks.exe` from [Releases](https://github.com/oziajayakan/KyoDeks/releases/latest) and run it. If SmartScreen appears, choose **More info → Run anyway** (the app is not code-signed).
 2. Open **Add** to drag in a video or pick a file, or open **Library** and choose a folder.
 3. Click a video in the grid to set it as the wallpaper. Use **Hentikan** to stop it.
-4. Closing the window hides Kyodeks to the tray; right-click the tray icon and choose **Keluar** to quit.
+4. Closing the window closes the settings UI only; the background engine keeps the wallpaper and tray icon running. In the tray menu, **Buka** reopens the window, **Jeda** pauses or resumes the wallpaper (it changes to **Lanjutkan** while paused), and **Keluar** quits completely. Start with Windows launches the background engine without opening the window.
 
 <details>
 <summary>Technical details and build</summary>
@@ -50,8 +50,9 @@ Video live wallpaper for Windows, drawn behind your desktop icons.
 - UI: `eframe` / `egui` 0.29.
 - Video: Windows Media Foundation `IMFPMediaPlayer`; thumbnails use `IMFSourceReader`.
 - Tray: `tray-icon`. File dialogs: `rfd`.
+- Background engine: `Kyodeks.exe --engine` owns the tray and video player; the UI writes `config.txt` and signals the engine through the named event `KyodeksConfigChanged`.
 - Settings: `%APPDATA%\Kyodeks\config.txt`.
-- Single instance: a named mutex; launching Kyodeks again brings the window back.
+- Single instance: named mutexes for the UI and the engine; launching Kyodeks again brings the window back.
 - Icon and manifest: compiled by `build.rs` with `windres` (MinGW-w64) or `rc.exe` (Windows SDK); `KYODEKS_WINDRES` can point to a specific compiler.
 
 ### Build from source

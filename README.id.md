@@ -26,7 +26,7 @@ Wallpaper video untuk Windows, diputar di belakang ikon desktop.
 | Thumbnail dan pencarian | Mengambil frame pratinjau di latar belakang dan menyaring library berdasarkan nama. |
 | Looping mulus | Satu pemutar Media Foundation melompat kembali ke awal tepat sebelum video habis. |
 | Jeda saat baterai | Berhenti saat memakai baterai, Battery Saver, atau ada aplikasi maksimal/layar penuh di depan. |
-| Tray dan autostart | Menutup jendela menyembunyikannya ke tray; opsional mulai bersama Windows. |
+| Proses latar dan tray | Menutup jendela hanya menutup UI pengaturan. Proses latar tetap memutar wallpaper dan tinggal di tray dengan **Buka** (buka), **Jeda** (jeda/lanjut), dan **Keluar** (keluar). Opsional mulai bersama Windows. |
 | Tanpa suara dan tema | Pemutaran senyap, tema gelap dan terang, antarmuka Bahasa Indonesia. |
 | Satu exe portabel | Tanpa installer, tanpa akun, tanpa akses jaringan; pengaturan disimpan di `%APPDATA%\Kyodeks`. |
 
@@ -35,7 +35,7 @@ Wallpaper video untuk Windows, diputar di belakang ikon desktop.
 1. Unduh `Kyodeks.exe` dari [Releases](https://github.com/oziajayakan/KyoDeks/releases/latest) lalu jalankan. Jika SmartScreen muncul, pilih **More info → Run anyway** (aplikasi belum ditandatangani secara digital).
 2. Buka **Add** untuk menyeret video atau memilih file, atau buka **Library** lalu pilih folder.
 3. Klik video di grid untuk memasangnya sebagai wallpaper. Pakai **Hentikan** untuk menghentikannya.
-4. Menutup jendela menyembunyikan Kyodeks ke tray; klik kanan ikon tray lalu pilih **Keluar** untuk berhenti.
+4. Menutup jendela hanya menutup UI pengaturan; proses latar tetap memutar wallpaper dan menampilkan ikon tray. Di menu tray, **Buka** membuka jendela lagi, **Jeda** menjeda atau melanjutkan wallpaper (berubah menjadi **Lanjutkan** saat dijeda), dan **Keluar** menghentikan semuanya. Mulai bersama Windows langsung menjalankan proses latar tanpa membuka jendela.
 
 <details>
 <summary>Detail teknis dan cara build</summary>
@@ -50,8 +50,9 @@ Wallpaper video untuk Windows, diputar di belakang ikon desktop.
 - UI: `eframe` / `egui` 0.29.
 - Video: Windows Media Foundation `IMFPMediaPlayer`; thumbnail memakai `IMFSourceReader`.
 - Tray: `tray-icon`. Dialog file: `rfd`.
+- Proses latar: `Kyodeks.exe --engine` memiliki tray dan pemutar video; UI menulis `config.txt` lalu memberi sinyal ke engine lewat named event `KyodeksConfigChanged`.
 - Pengaturan: `%APPDATA%\Kyodeks\config.txt`.
-- Satu instance: named mutex; menjalankan Kyodeks lagi memunculkan kembali jendelanya.
+- Satu instance: named mutex untuk UI dan engine; menjalankan Kyodeks lagi memunculkan kembali jendelanya.
 - Ikon dan manifest: dikompilasi oleh `build.rs` dengan `windres` (MinGW-w64) atau `rc.exe` (Windows SDK); `KYODEKS_WINDRES` bisa diarahkan ke compiler tertentu.
 
 ### Build sendiri

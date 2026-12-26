@@ -1,13 +1,34 @@
 use tray_icon::{menu::{Menu, MenuEvent, MenuItem}, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use std::sync::mpsc::Receiver;
-use std::time::{Duration, Instant};
+use std::{path::{Path, PathBuf}, process::Command, sync::mpsc::{channel, Receiver, Sender, TryRecvError}, thread, time::{Duration, Instant}};
 use windows::core::{w, HSTRING, PCWSTR, PROPVARIANT};
-use windows::Win32::{Foundation::*, Graphics::Gdi::*, Media::MediaFoundation::*, System::{Com::*, Power::*}, UI::WindowsAndMessaging::*};
+use windows::Win32::{Foundation::*, Graphics::Gdi::*, Media::MediaFoundation::*, System::{Com::*, Power::*, Threading::*}, UI::WindowsAndMessaging::*};
 
-pub enum Cmd { Play(String), Stop, Settings { battery_pause: bool, cover_pause: bool, mute: bool } }
+/// Named event yang dibangunkan GUI setelah menulis ulang `config.txt`.
+const CONFIG_EVENT: PCWSTR = w!("KyodeksConfigChanged");
+
+enum Msg {
+    TogglePause,
+    Reload,
+    Shutdown(Sender<()>),
+}
+
+/// Folder di belakang ikon desktop: induk tempat jendela wallpaper ditempel.
+unsafe fn desktop_parent() -> Option<HWND> {
+    let progman = FindWindowW(w!("Progman"), None).ok()?;
+    if FindWindowExW(progman, None, w!("SHELLDLL_DefView"), None).is_ok() {
+        return Some(progman);
+    }
+    let mut top = HWND::default();
+    loop {
+        top = FindWindowExW(None, top, w!("WorkerW"), None).ok()?;
+        if FindWindowExW(top, None, w!("SHELLDLL_DefView"), None).is_ok() {
+            return FindWindowExW(None, top, w!("WorkerW"), None).ok();
+        }
+    }
+}
 
 /// Jendela di belakang ikon desktop (Windows 10 dan 11 24H2).
-unsafe fn desktop_window() -> Option<HWND> {
+unsafe fn desktop_window() -> Option<Host> {
     let progman = FindWindowW(w!("Progman"), None).ok()?;
     SendMessageTimeoutW(progman, 0x052C, WPARAM(0xD), LPARAM(1), SMTO_NORMAL, 1000, None);
     let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
@@ -16,13 +37,15 @@ unsafe fn desktop_window() -> Option<HWND> {
         let win = make(progman, WS_EX_LAYERED)?;
         let _ = SetLayeredWindowAttributes(win, COLORREF(0), 255, LWA_ALPHA);
         let _ = SetWindowPos(win, defview, 0, 0, w, h, SWP_NOACTIVATE);
-        return Some(win);
+        return Some(Host { window: win, parent: progman, size: (w, h) });
     }
     let mut top = HWND::default();
     loop {
         top = FindWindowExW(None, top, w!("WorkerW"), None).ok()?;
         if FindWindowExW(top, None, w!("SHELLDLL_DefView"), None).is_ok() {
-            return make(FindWindowExW(None, top, w!("WorkerW"), None).ok()?, WINDOW_EX_STYLE(0));
+            let parent = FindWindowExW(None, top, w!("WorkerW"), None).ok()?;
+            let win = make(parent, WINDOW_EX_STYLE(0))?;
+            return Some(Host { window: win, parent, size: (w, h) });
         }
     }
 }
@@ -164,79 +187,268 @@ impl Looper {
     }
 }
 
-const TICK_MS: u32 = 10;
+/// Jendela host wallpaper yang sedang menempel di desktop beserta induk & ukurannya.
+struct Host {
+    window: HWND,
+    parent: HWND,
+    size: (i32, i32),
+}
 
-pub fn run(rx: Receiver<Cmd>, app: isize) {
+struct Playback {
+    looper: Option<Looper>,
+    host: Option<Host>,
+    path: Option<String>,
+    mute: bool,
+    battery_pause: bool,
+    cover_pause: bool,
+    manual_pause: bool,
+}
+
+impl Playback {
+    unsafe fn detach(&mut self) {
+        if let Some(l) = self.looper.take() { l.shutdown(); }
+        if let Some(h) = self.host.take() {
+            let _ = DestroyWindow(h.window);
+            let _ = InvalidateRect(None, None, true);
+        }
+    }
+
+    unsafe fn attach(&mut self) {
+        let Some(path) = self.path.clone() else { return };
+        if let Some(host) = desktop_window() {
+            let url = HSTRING::from(path);
+            self.looper = Looper::new(&url, host.window, self.mute);
+            self.host = Some(host);
+        }
+    }
+
+    /// Pasang ulang wallpaper kalau jendela host hilang (Explorer restart)
+    /// atau ukuran layar berubah.
+    unsafe fn check_host(&mut self) {
+        if self.path.is_none() { return; }
+        let size = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        let parent = desktop_parent();
+        let stale = match &self.host {
+            Some(h) => Some(h.parent) != parent || h.size != size || !IsWindow(h.window).as_bool(),
+            None => true,
+        };
+        if !stale { return; }
+        self.detach();
+        if parent.is_some() { self.attach(); }
+    }
+
+    /// Baca ulang config.txt (dipicu named event dari GUI) lalu terapkan.
+    unsafe fn reload(&mut self) {
+        let cfg = load_config();
+        self.battery_pause = cfg.battery_pause;
+        self.cover_pause = cfg.cover_pause;
+        if cfg.mute != self.mute {
+            self.mute = cfg.mute;
+            if let Some(l) = &self.looper { let _ = l.player.SetMute(cfg.mute); }
+        }
+        if cfg.active != self.path {
+            self.path = cfg.active.filter(|p| Path::new(p).exists());
+            self.detach();
+            if self.path.is_some() { self.attach(); }
+        } else if self.path.is_some() {
+            self.check_host();
+        }
+    }
+
+    unsafe fn handle(&mut self, msg: Msg) -> bool {
+        match msg {
+            Msg::TogglePause => self.manual_pause = !self.manual_pause,
+            Msg::Reload => self.reload(),
+            Msg::Shutdown(ack) => {
+                self.detach();
+                let _ = ack.send(());
+                return false;
+            }
+        }
+        true
+    }
+}
+
+fn config_path() -> PathBuf {
+    PathBuf::from(std::env::var("APPDATA").unwrap_or_default()).join("Kyodeks").join("config.txt")
+}
+
+struct Config {
+    battery_pause: bool,
+    cover_pause: bool,
+    mute: bool,
+    active: Option<String>,
+}
+
+/// Baca setelan yang sama seperti GUI: jeda baterai, jeda layar penuh, mute, video aktif.
+fn load_config() -> Config {
+    let (mut battery, mut cover, mut mute, mut active) = (true, true, true, None);
+    for line in std::fs::read_to_string(config_path()).unwrap_or_default().lines() {
+        match line.split_once('=') {
+            Some(("battery", x)) => battery = x == "true",
+            Some(("cover", x)) => cover = x == "true",
+            Some(("mute", x)) => mute = x == "true",
+            Some(("active", p)) if !p.is_empty() => active = Some(p.to_string()),
+            _ => {}
+        }
+    }
+    Config { battery_pause: battery, cover_pause: cover, mute, active }
+}
+
+/// Bangunkan proses latar setelah GUI menulis ulang `config.txt`.
+/// Dicoba ulang di thread terpisah supaya UI tidak menunggu engine yang baru start.
+pub fn notify_engine() {
+    thread::spawn(|| unsafe {
+        for _ in 0..40 {
+            if let Ok(ev) = OpenEventW(EVENT_MODIFY_STATE, false, CONFIG_EVENT) {
+                let _ = SetEvent(ev);
+                let _ = CloseHandle(ev);
+                return;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    });
+}
+
+unsafe fn watch_config(event: HANDLE, tx: Sender<Msg>) {
+    loop {
+        if WaitForSingleObject(event, INFINITE).0 != 0 { break; }
+        if tx.send(Msg::Reload).is_err() { break; }
+    }
+}
+
+/// Jalankan proses latar kalau belum ada.
+pub fn ensure_running() {
+    let Ok(exe) = std::env::current_exe() else { return };
+    let mut c = Command::new(exe);
+    c.arg("--engine");
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let _ = c.spawn();
+}
+
+fn launch_gui() {
+    if let Ok(exe) = std::env::current_exe() {
+        let _ = Command::new(exe).spawn();
+    }
+}
+
+fn tray_loop(tx: Sender<Msg>) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let mut looper: Option<Looper> = None;
-        let mut loop_timer: usize = 0;
-        let mut window: Option<HWND> = None;
-        let (mut battery_pause, mut cover_pause, mut mute) = (true, true, true);
-        let mut pause = false;
-        let mut last_check = Instant::now() - Duration::from_secs(1);
         let menu = Menu::new();
-        let (open, quit) = (MenuItem::new("Buka Kyodeks", true, None), MenuItem::new("Keluar", true, None));
-        let _ = menu.append(&open); let _ = menu.append(&quit);
+        let open = MenuItem::new("Buka Kyodeks", true, None);
+        let pause = MenuItem::new("Jeda", true, None);
+        let quit = MenuItem::new("Keluar", true, None);
+        let _ = menu.append(&open);
+        let _ = menu.append(&pause);
+        let _ = menu.append(&quit);
         let icon = tray_icon::Icon::from_rgba(crate::LOGO.to_vec(), 128, 128).ok();
         let _tray = icon.and_then(|i| TrayIconBuilder::new().with_icon(i).with_tooltip("Kyodeks").with_menu(Box::new(menu)).with_menu_on_left_click(false).build().ok());
-        // Timer lambat untuk membangunkan loop pesan agar perintah dari UI diproses.
-        SetTimer(None, 0, 1000, None);
+        // Timer lambat untuk membangunkan loop pesan agar event tray diproses.
+        SetTimer(None, 0, 200, None);
+        let mut paused = false;
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
-            let mut show = false;
+            let mut open_gui = false;
             while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
-                show |= matches!(ev, TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. });
+                open_gui |= matches!(ev, TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. });
             }
+            let mut quit_now = false;
             while let Ok(ev) = MenuEvent::receiver().try_recv() {
-                show |= ev.id == *open.id();
-                if ev.id == *quit.id() {
-                    if let Some(l) = looper.take() { l.shutdown(); }
-                    if let Some(h) = window { let _ = DestroyWindow(h); let _ = InvalidateRect(None, None, true); }
-                    drop(_tray); std::process::exit(0);
+                if ev.id == *open.id() {
+                    open_gui = true;
+                } else if ev.id == *pause.id() {
+                    paused = !paused;
+                    pause.set_text(if paused { "Lanjutkan" } else { "Jeda" });
+                    let _ = tx.send(Msg::TogglePause);
+                } else if ev.id == *quit.id() {
+                    quit_now = true;
                 }
             }
-            if show { let h = HWND(app as *mut _); let _ = ShowWindow(h, SW_SHOW); let _ = ShowWindow(h, SW_RESTORE); let _ = SetForegroundWindow(h); }
-            while let Ok(cmd) = rx.try_recv() {
-                if !matches!(cmd, Cmd::Settings { .. }) {
-                    if let Some(l) = looper.take() { l.shutdown(); }
-                    if loop_timer != 0 { let _ = KillTimer(None, loop_timer); loop_timer = 0; }
-                    if let Some(h) = window.take() { let _ = DestroyWindow(h); let _ = InvalidateRect(None, None, true); }
-                }
-                match cmd {
-                    Cmd::Play(path) => {
-                        window = desktop_window();
-                        if let Some(h) = window {
-                            let url = HSTRING::from(path);
-                            looper = Looper::new(&url, h, mute);
-                            if looper.is_some() { loop_timer = SetTimer(None, 0, TICK_MS, None); }
-                        }
-                    }
-                    Cmd::Stop => {}
-                    Cmd::Settings { battery_pause: b, cover_pause: c, mute: m } => {
-                        if m != mute {
-                            mute = m;
-                            if let Some(l) = &looper {
-                                let _ = l.player.SetMute(mute);
-                            }
-                        }
-                        (battery_pause, cover_pause) = (b, c);
-                    }
+            if open_gui { launch_gui(); }
+            if quit_now {
+                let (ack_tx, ack_rx) = channel();
+                let _ = tx.send(Msg::Shutdown(ack_tx));
+                let _ = ack_rx.recv_timeout(Duration::from_millis(1500));
+                drop(_tray);
+                std::process::exit(0);
+            }
+        }
+    }
+}
+
+fn video_loop(rx: Receiver<Msg>) {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let cfg = load_config();
+        let mut playback = Playback { looper: None, host: None, path: None, mute: cfg.mute, battery_pause: cfg.battery_pause, cover_pause: cfg.cover_pause, manual_pause: false };
+        if let Some(p) = cfg.active {
+            if Path::new(&p).exists() {
+                playback.path = Some(p);
+                playback.attach();
+            }
+        }
+        let mut pause = false;
+        let mut last_check = Instant::now() - Duration::from_secs(1);
+        let mut last_host = Instant::now() - Duration::from_secs(1);
+        let mut pending: Option<Msg> = None;
+        let mut msg = MSG::default();
+        loop {
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if let Some(m) = pending.take() {
+                if !playback.handle(m) { break; }
+            }
+            let mut running = true;
+            loop {
+                match rx.try_recv() {
+                    Ok(m) => if !playback.handle(m) { running = false; break; },
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => { running = false; break; }
                 }
             }
-            if msg.message != WM_TIMER || loop_timer == 0 || msg.wParam.0 != loop_timer { continue; }
+            if !running { break; }
             if last_check.elapsed() >= Duration::from_millis(250) {
                 last_check = Instant::now();
                 let mut power = SYSTEM_POWER_STATUS::default();
                 let _ = GetSystemPowerStatus(&mut power);
                 let saver = power.SystemStatusFlag == 1;
-                pause = (battery_pause && (power.ACLineStatus == 0 || saver)) || (cover_pause && covered());
+                pause = playback.manual_pause || (playback.battery_pause && (power.ACLineStatus == 0 || saver)) || (playback.cover_pause && covered());
             }
-            if let Some(l) = looper.as_mut() {
-                l.tick(pause, mute);
+            if last_host.elapsed() >= Duration::from_millis(500) {
+                last_host = Instant::now();
+                playback.check_host();
+            }
+            if let Some(l) = playback.looper.as_mut() {
+                l.tick(pause, playback.mute);
+            }
+            match rx.recv_timeout(Duration::from_millis(10)) {
+                Ok(m) => pending = Some(m),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             }
         }
+    }
+}
+
+/// Proses latar `--engine`: pemilik tray + pemutar video, tanpa jendela GUI.
+pub fn run_engine() {
+    unsafe {
+        let Ok(_guard) = CreateMutexW(None, false, w!("KyodeksEngine")) else { return };
+        if GetLastError() == ERROR_ALREADY_EXISTS { return; }
+        let Ok(event) = CreateEventW(None, false, false, CONFIG_EVENT) else { return };
+        let (tx, rx) = channel::<Msg>();
+        let watch_tx = tx.clone();
+        let raw = event.0 as isize;
+        thread::spawn(move || watch_config(HANDLE(raw as *mut _), watch_tx));
+        thread::spawn(move || tray_loop(tx));
+        video_loop(rx);
     }
 }
